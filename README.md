@@ -133,7 +133,7 @@ The overview is for a quick look, not for monitoring: it reads WireGuard state a
 What the screen shows:
 
 - **Server panel:** interface, port, online peers of all, MTU, fwmark (if set), total traffic, current speed and a graph of the last two minutes.
-- **Peer list:** status dot, name, current speed and the time since the last handshake.
+- **Peer list:** status dot, name (from the folder `peer_<name>`, or a comment in the `[Peer]` block or right above it), current speed and the time since the last handshake.
 - **Details:** allowed IPs, endpoint (and how often it changed), handshake age and clock time, keepalive, time of the last traffic, download and upload speed with graphs, peak and average over the graph window (up to two minutes), totals, traffic since wgsee started, public key.
 - **Needs attention**, **Most traffic**, **Server details** and **Events** (wide windows only, from 80 columns). They share the space the details leave free and give it back when the window is smaller:
   - *Needs attention* lists what is worth a look: peers that never connected, peers silent for more than 7 days, peers that the interface and the config disagree about (running but not in the config, so lost at restart; in the config but not running), and how many peers are disabled. When there is nothing, it says so.
@@ -162,6 +162,8 @@ Without `--manage`, nothing: the overview and `--status` only read the interface
 | Show QR | none | none | none | none; runs `qrencode` on the client config |
 
 Before each change the config is saved as `<config>.bak`, the file is locked while wgsee works, and if a step fails the earlier steps are undone. The running interface is changed through the kernel's WireGuard interface (the same one `wg` uses) and routes with `ip route`. wgsee does not restart the interface, change the firewall or touch any other file.
+
+The config directory of a container can be written by the container, so wgsee follows no link that leads out of it when it writes. If the config there is such a link, the change is refused.
 
 ### Add peer wizard
 
@@ -198,13 +200,13 @@ See [SECURITY.md](SECURITY.md) to report a problem.
 cosign verify-blob \
   --certificate-identity 'https://github.com/ttysee/.github/.github/workflows/release-go.yml@refs/heads/main' \
   --certificate-github-workflow-repository 'ttysee/wgsee' \
-  --certificate-github-workflow-ref 'refs/tags/v0.3.1' \
+  --certificate-github-workflow-ref 'refs/tags/v0.3.2' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --bundle checksums.txt.sigstore.json checksums.txt
 sha256sum --check --ignore-missing checksums.txt
 ```
 
-Use the tag of the release you downloaded in place of `v0.3.1`. Releases are built by the shared ttysee release workflow, so the signing identity is that workflow; the two `--certificate-github-workflow-*` options check that it ran for this repository and this tag. Older releases were signed by the repository's own workflow: if the command fails for one of those, use `--certificate-identity 'https://github.com/ttysee/wgsee/.github/workflows/release.yml@refs/tags/<tag>'` without the two `--certificate-github-workflow-*` lines. `apt` does not check a `.deb` installed from a file, so this is the check that covers it. Releases after 0.2.0 up to 0.3.0 were signed while the project was at `see-tools/wgsee`: for those, use that path in `--certificate-identity`. Releases up to 0.2.0 were signed while the project was at `maksim-chmel/wgsee`: for those, use that path in `--certificate-identity`.
+Use the tag of the release you downloaded in place of `v0.3.2`. Releases are built by the shared ttysee release workflow, so the signing identity is that workflow; the two `--certificate-github-workflow-*` options check that it ran for this repository and this tag. Older releases were signed by the repository's own workflow: if the command fails for one of those, use `--certificate-identity 'https://github.com/ttysee/wgsee/.github/workflows/release.yml@refs/tags/<tag>'` without the two `--certificate-github-workflow-*` lines. `apt` does not check a `.deb` installed from a file, so this is the check that covers it. Releases after 0.2.0 up to 0.3.0 were signed while the project was at `see-tools/wgsee`: for those, use that path in `--certificate-identity`. Releases up to 0.2.0 were signed while the project was at `maksim-chmel/wgsee`: for those, use that path in `--certificate-identity`.
 
 ## Protection against mistakes
 

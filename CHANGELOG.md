@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
+- Security: with `--manage`, wgsee no longer writes through a link that leads out of the config directory. Whoever could write to that directory, for example a process in the WireGuard container, could put a link in place of `wg0.conf.bak` and make wgsee, running as root, overwrite another file of the machine at the next change. The config, its backup and the client files are all covered. Read-only use was not affected.
+- If the config directory (`-c`, or the container's `/config`) holds a link to a config somewhere else, `--manage` now refuses to change it and says so. A link in `/etc/wireguard` itself still works.
+- Fixed: a name in a comment above `[Peer]`, as many install scripts write it, was shown for the peer before it, so the wrong peer could be disabled or deleted. Disabling or deleting a peer now leaves the comment of the next one alone. Peers that an older version disabled are brought back as they were.
 - The `.deb` package names ttysee <info@ttysee.de> as its maintainer.
 - The old project page `docs/index.html` is removed; the site is [ttysee.de](https://ttysee.de).
 

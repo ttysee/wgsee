@@ -39,7 +39,7 @@ func (s Store) CheckAddress(p netip.Prefix) error {
 	if !p.IsValid() || !p.Addr().Is4() || p.Bits() != 32 || !p.Addr().IsGlobalUnicast() {
 		return errors.New("enter one usable IPv4 address, for example 10.13.13.3/32")
 	}
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func (s Store) CheckAddress(p netip.Prefix) error {
 // Subnet returns the IPv4 network of the interface. An address written without
 // a prefix length is read as a /24, as in nextIP.
 func (s Store) Subnet() (netip.Prefix, bool) {
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return netip.Prefix{}, false
 	}
@@ -85,7 +85,7 @@ type Suggestions struct {
 // Suggest proposes values from the server config and existing client configs.
 func (s Store) Suggest() Suggestions {
 	var out Suggestions
-	if f, err := conf.Load(s.Conf); err == nil {
+	if f, err := s.load(); err == nil {
 		if ip, err := nextIP(f); err == nil {
 			out.Address = ip.String() + "/32"
 		}
@@ -129,7 +129,7 @@ type Pool struct {
 // Pool reads the address range and how much of it is in use. It reads the
 // server config only.
 func (s Store) Pool() (Pool, bool) {
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return Pool{}, false
 	}

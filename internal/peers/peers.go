@@ -130,12 +130,23 @@ func (s Store) kernel() Kernel {
 	return s.Kernel
 }
 
+// load reads the server config. What lies in Dir may belong to a container or
+// to another user, so changes to it must not leave Dir through a link.
+func (s Store) load() (*conf.File, error) {
+	if s.Dir != "" {
+		if rel, err := filepath.Rel(s.Dir, s.Conf); err == nil && filepath.IsLocal(rel) {
+			return conf.LoadIn(s.Dir, s.Conf)
+		}
+	}
+	return conf.Load(s.Conf)
+}
+
 // Load returns every peer of the server config, enabled and disabled.
 func (s Store) Load() ([]conf.Peer, error) {
 	if s.Conf == "" {
 		return nil, nil
 	}
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +209,7 @@ func (s Store) change(key string, remove bool) error {
 		return err
 	}
 	defer release()
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return err
 	}
@@ -329,7 +340,7 @@ func (s Store) addRoutes(ips []string) error {
 
 // dropRoutes removes routes no longer referenced by any enabled peer.
 func (s Store) dropRoutes(ips []string) error {
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return fmt.Errorf("read remaining peers before route cleanup: %w", err)
 	}
@@ -432,24 +443,47 @@ func covered(prefixes []netip.Prefix, a netip.Addr) bool {
 	return false
 }
 
-// own gives path the owner of the config dir, so that the container's user
-// can read it. Best effort: it only matters when wgsee runs as another user.
-func (s Store) own(path string) {
-	st, err := os.Stat(s.Dir)
-	if err != nil {
-		return
-	}
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(path, int(sys.Uid), int(sys.Gid))
-	}
+// clientFiles writes the files of a new client. Dir may belong to a container
+// or to another user, who could put a link where wgsee, running as root, is
+// about to write. So everything goes through root, which no link leaves, every
+// file is a new one, and its owner is set on the open file.
+type clientFiles struct {
+	root     *os.Root
+	uid, gid int // the owner of Dir, so that the container's user can read them
 }
 
-func writeFile(s Store, path string, data string, mode fs.FileMode) error {
-	if err := os.WriteFile(path, []byte(data), mode); err != nil {
+func (s Store) clientFiles() (*clientFiles, error) {
+	root, err := os.OpenRoot(s.Dir)
+	if err != nil {
+		return nil, err
+	}
+	c := &clientFiles{root: root, uid: -1, gid: -1}
+	if st, err := root.Stat("."); err == nil {
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+			c.uid, c.gid = int(sys.Uid), int(sys.Gid)
+		}
+	}
+	return c, nil
+}
+
+// mkdir makes a directory. Changing the owner is best effort, here and in
+// write: it only matters when wgsee runs as another user.
+func (c *clientFiles) mkdir(name string) error {
+	if err := c.root.Mkdir(name, 0o700); err != nil {
 		return err
 	}
-	s.own(path)
+	_ = c.root.Lchown(name, c.uid, c.gid)
 	return nil
+}
+
+func (c *clientFiles) write(name, data string, mode fs.FileMode) error {
+	w, err := c.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, err = w.WriteString(data)
+	_ = w.Chown(c.uid, c.gid)
+	return errors.Join(err, w.Close())
 }
 
 // Options are the client-side settings explicitly supplied by the user.
@@ -501,7 +535,7 @@ func (s Store) AddWithOptions(o Options, serverKey string) (string, string, erro
 		return "", "", err
 	}
 	defer release()
-	f, err := conf.Load(s.Conf)
+	f, err := s.load()
 	if err != nil {
 		return "", "", err
 	}
@@ -533,15 +567,19 @@ func (s Store) AddWithOptions(o Options, serverKey string) (string, string, erro
 		return "", "", err
 	}
 	pub := priv.PublicKey()
-	dir := filepath.Join(s.Dir, "peer_"+o.Name)
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	files, err := s.clientFiles()
+	if err != nil {
+		return "", "", err
+	}
+	defer files.root.Close()
+	dir := "peer_" + o.Name // in s.Dir
+	if err := files.mkdir(dir); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return "", "", fmt.Errorf("peer %q already exists", o.Name)
 		}
 		return "", "", err
 	}
-	s.own(dir)
-	fail := func(cause error) (string, string, error) { _ = os.RemoveAll(dir); return "", "", cause }
+	fail := func(cause error) (string, string, error) { _ = files.root.RemoveAll(dir); return "", "", cause }
 	var cl strings.Builder
 	fmt.Fprintf(&cl, "[Interface]\nAddress = %s\nPrivateKey = %s\n", o.Address, priv)
 	if len(o.DNS) > 0 {
@@ -555,11 +593,11 @@ func (s Store) AddWithOptions(o Options, serverKey string) (string, string, erro
 	if o.Keepalive != nil && *o.Keepalive > 0 {
 		fmt.Fprintf(&cl, "PersistentKeepalive = %d\n", int(o.Keepalive.Seconds()))
 	}
-	path := filepath.Join(dir, "peer_"+o.Name+".conf")
-	if err := writeFile(s, path, cl.String(), 0o600); err != nil {
+	path := filepath.Join(s.Dir, dir, dir+".conf")
+	if err := files.write(filepath.Join(dir, dir+".conf"), cl.String(), 0o600); err != nil {
 		return fail(err)
 	}
-	if err := writeFile(s, filepath.Join(dir, "publickey-peer_"+o.Name), pub.String()+"\n", 0o644); err != nil {
+	if err := files.write(filepath.Join(dir, "publickey-"+dir), pub.String()+"\n", 0o644); err != nil {
 		return fail(err)
 	}
 	// Server-side AllowedIPs must identify this peer, not the client's routes.
