@@ -21,6 +21,8 @@ client configurations.
   directory with mode `0700`.
 - wgsee does not stop, restart or change Docker containers. In Docker mode it
   enters the network namespace of the container you choose.
+- The config directory may belong to a container or to another user. When wgsee
+  writes there as root, it follows no link that leads out of the directory.
 - Text from files, the kernel and container names is cleaned of control
   characters before it is drawn.
 - As root, wgsee looks for `docker`, `nsenter`, `ip` and `qrencode` only in the
