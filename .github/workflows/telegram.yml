@@ -4,9 +4,9 @@ name: telegram
 on:
   issues:
     types: [opened, closed]
-  # Runs for pull requests from forks too. Never check out or run their code here.
-  pull_request_target:
-    types: [closed]
+  # A merged pull request arrives as a push to main.
+  push:
+    branches: [main]
   workflow_run:
     workflows: [release]
     types: [completed]
@@ -16,9 +16,7 @@ permissions: {}
 
 jobs:
   send:
-    if: >-
-      (github.event_name != 'pull_request_target' || github.event.pull_request.merged)
-      && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -29,13 +27,23 @@ jobs:
           ACTION: ${{ github.event.action }}
           WHO: ${{ github.actor }}
           TAG: ${{ github.event.workflow_run.head_branch }}
-          TITLE: ${{ github.event.issue.title || github.event.pull_request.title }}
-          URL: ${{ github.event.issue.html_url || github.event.pull_request.html_url || github.event.repository.html_url }}
+          COMMIT: ${{ github.event.head_commit.message }}
+          TITLE: ${{ github.event.issue.title }}
+          URL: ${{ github.event.issue.html_url || github.event.repository.html_url }}
         run: |
           silent=true
           case "$EVENT" in
             issues) text="📌 $REPO: issue $ACTION by $WHO: $TITLE" ;;
-            pull_request_target) text="🔀 $REPO: merged by $WHO: $TITLE" ;;
+            push)
+              first=${COMMIT%%$'\n'*}
+              if [[ $first =~ ^Merge\ pull\ request\ \#([0-9]+) ]]; then
+                number=${BASH_REMATCH[1]} title=$(sed -n '3p' <<<"$COMMIT")
+              elif [[ $first =~ ^(.*)\ \(\#([0-9]+)\)$ ]]; then
+                title=${BASH_REMATCH[1]} number=${BASH_REMATCH[2]}
+              else
+                echo "not a merged pull request"; exit 0
+              fi
+              text="🔀 $REPO: merged by $WHO: ${title:-PR #$number}" URL="$URL/pull/$number" ;;
             workflow_run) silent=false text="🚀 $REPO $TAG released" URL="$URL/releases/tag/$TAG" ;;
             *) text="✅ $REPO: test message" ;;
           esac
